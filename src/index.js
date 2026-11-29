@@ -1,4 +1,5 @@
-const BINANCE = "https://api.binance.com/api/v3";
+
+const OKX = "https://www.okx.com/api/v5";
 
 const DEFAULT_DATA = {
   robotEnabled: false,
@@ -40,22 +41,25 @@ export class TradeState {
       const stored = await this.ctx.storage.get("data");
       this.data = stored || structuredClone(DEFAULT_DATA);
 
-      // Compatibilidade com dados gravados por versões anteriores.
       this.data.state = {
         ...DEFAULT_DATA.state,
         ...(this.data.state || {})
       };
+
       this.data.settings = {
         ...DEFAULT_DATA.settings,
         ...(this.data.settings || {})
       };
+
       if (typeof this.data.robotEnabled !== "boolean") {
         this.data.robotEnabled = false;
       }
+
       if (typeof this.data.lastHeartbeat !== "number") {
         this.data.lastHeartbeat = 0;
       }
     }
+
     return this.data;
   }
 
@@ -88,8 +92,12 @@ export class TradeState {
       }
 
       return this.json({ error: "Rota não encontrada" }, 404);
+
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error
+        ? error.message
+        : String(error);
+
       return this.json({ error: message }, 500);
     }
   }
@@ -106,6 +114,7 @@ export class TradeState {
 
   async getStatus() {
     const d = await this.getData();
+
     return {
       ...d.state,
       robotEnabled: d.robotEnabled,
@@ -120,37 +129,48 @@ export class TradeState {
   async start() {
     const d = await this.getData();
 
-    // Registra a intenção de iniciar antes das consultas externas.
     d.robotEnabled = true;
     d.lastHeartbeat = Date.now();
     d.state.lastError = null;
-    d.state.decision = "Conectando à Binance e carregando candles...";
+    d.state.decision = "Conectando à OKX e carregando candles...";
+
     await this.save();
 
     try {
       await this.updateMarket();
 
       const s = d.state;
-      if (s.candles.length < 60 || s.candles15.length < 60 || s.price <= 0) {
+
+      if (
+        s.candles.length < 60 ||
+        s.candles15.length < 60 ||
+        s.price <= 0
+      ) {
         throw new Error(
-          `Dados insuficientes da Binance (5m: ${s.candles.length}; 15m: ${s.candles15.length}; preço: ${s.price}).`
+          `Dados insuficientes da OKX (5m: ${s.candles.length}; 15m: ${s.candles15.length}; preço: ${s.price}).`
         );
       }
 
       await this.analyze();
-            await this.ctx.storage.setAlarm(Date.now() + 10000);
+
+      await this.ctx.storage.setAlarm(Date.now() + 10000);
       await this.save();
 
       return this.json({
         success: true,
         state: await this.getStatus()
       });
+
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error
+        ? error.message
+        : String(error);
+
       d.robotEnabled = false;
       d.state.lastSignal = "AGUARDAR";
       d.state.lastError = message;
       d.state.decision = `Não foi possível iniciar: ${message}`;
+
       await this.save();
 
       return this.json({
@@ -163,10 +183,13 @@ export class TradeState {
 
   async stop() {
     const d = await this.getData();
+
     d.robotEnabled = false;
+
     d.state.decision = d.state.position
       ? "Robô desligado; posição simulada mantida sem monitoramento"
       : "Robô desligado";
+
     await this.save();
 
     return this.json({
@@ -177,15 +200,18 @@ export class TradeState {
 
   async heartbeat() {
     const d = await this.getData();
+
     if (d.robotEnabled) {
       d.lastHeartbeat = Date.now();
       await this.save();
     }
+
     return this.json({ success: true });
   }
 
   async reset() {
     const d = await this.getData();
+
     d.robotEnabled = false;
     d.state.balance = d.state.initialBalance;
     d.state.position = null;
@@ -201,6 +227,7 @@ export class TradeState {
     d.state.lastCandle15Time = 0;
     d.state.lastUpdatedAt = 0;
     d.lastHeartbeat = 0;
+
     await this.save();
 
     return this.json({
@@ -210,25 +237,33 @@ export class TradeState {
   }
 
   async loadCandles(interval, limit = 200) {
-    const response = await fetch(
-      `${BINANCE}/klines?symbol=BTCUSDT&interval=${interval}&limit=${limit}`,
-      {
-        headers: { "Accept": "application/json" },
-        signal: AbortSignal.timeout(12000)
-      }
-    );
+    const url = new URL(`${OKX}/market/candles`);
+
+    url.searchParams.set("instId", "BTC-USDT");
+    url.searchParams.set("bar", interval);
+    url.searchParams.set("limit", String(limit));
+
+    const response = await fetch(url.toString(), {
+      headers: { "Accept": "application/json" },
+      signal: AbortSignal.timeout(12000)
+    });
 
     if (!response.ok) {
-      throw new Error(`Binance retornou erro ${response.status} ao buscar candles de ${interval}.`);
+      throw new Error(
+        `OKX retornou erro HTTP ${response.status} ao buscar candles de ${interval}.`
+      );
     }
 
-    const rows = await response.json();
-    if (!Array.isArray(rows)) {
-      throw new Error(`Resposta inválida da Binance para candles de ${interval}.`);
+    const payload = await response.json();
+
+    if (payload.code !== "0" || !Array.isArray(payload.data)) {
+      throw new Error(
+        `Erro da OKX nos candles de ${interval}: ${payload.msg || payload.code || "resposta inválida"}.`
+      );
     }
 
-    return rows
-      .slice(0, -1)
+    return payload.data
+      .filter(row => Array.isArray(row) && row[8] === "1")
       .map(row => ({
         time: Number(row[0]),
         open: Number(row[1]),
@@ -248,25 +283,40 @@ export class TradeState {
       )
       .sort((a, b) => a.time - b.time);
   }
+
   async getPrice() {
-    const response = await fetch(
-      `${BINANCE}/ticker/price?symbol=BTCUSDT`,
-      {
-        headers: { "Accept": "application/json" },
-        signal: AbortSignal.timeout(12000)
-      }
-    );
+    const url = new URL(`${OKX}/market/ticker`);
+    url.searchParams.set("instId", "BTC-USDT");
+
+    const response = await fetch(url.toString(), {
+      headers: { "Accept": "application/json" },
+      signal: AbortSignal.timeout(12000)
+    });
 
     if (!response.ok) {
-      throw new Error(`Binance retornou erro ${response.status} ao consultar o preço.`);
+      throw new Error(
+        `OKX retornou erro HTTP ${response.status} ao consultar o preço.`
+      );
     }
 
-    const data = await response.json();
-    const price = Number(data.price);
+    const payload = await response.json();
+
+    if (
+      payload.code !== "0" ||
+      !Array.isArray(payload.data) ||
+      !payload.data.length
+    ) {
+      throw new Error(
+        `Erro da OKX ao consultar preço: ${payload.msg || payload.code || "resposta inválida"}.`
+      );
+    }
+
+    const price = Number(payload.data[0].last);
 
     if (!Number.isFinite(price) || price <= 0) {
-      throw new Error("A Binance retornou um preço inválido para BTC/USDT.");
+      throw new Error("A OKX retornou um preço inválido para BTC/USDT.");
     }
+
     return price;
   }
 
@@ -282,12 +332,15 @@ export class TradeState {
     d.state.candles = candles5m;
     d.state.candles15 = candles15m;
     d.state.price = price;
+
     d.state.lastCandleTime = candles5m.length
       ? candles5m[candles5m.length - 1].time
       : 0;
+
     d.state.lastCandle15Time = candles15m.length
       ? candles15m[candles15m.length - 1].time
       : 0;
+
     d.state.lastUpdatedAt = Date.now();
     d.state.lastError = null;
 
@@ -295,9 +348,12 @@ export class TradeState {
   }
 
   ema(values, period) {
-    if (!Array.isArray(values) || values.length < period) return null;
+    if (!Array.isArray(values) || values.length < period) {
+      return null;
+    }
 
     const multiplier = 2 / (period + 1);
+
     let result = values
       .slice(0, period)
       .reduce((sum, value) => sum + value, 0) / period;
@@ -305,31 +361,44 @@ export class TradeState {
     for (let i = period; i < values.length; i++) {
       result = (values[i] - result) * multiplier + result;
     }
+
     return result;
   }
 
   rsi(values, period = 14) {
-    if (!Array.isArray(values) || values.length <= period) return null;
+    if (!Array.isArray(values) || values.length <= period) {
+      return null;
+    }
 
     let gains = 0;
     let losses = 0;
 
     for (let i = values.length - period; i < values.length; i++) {
       const change = values[i] - values[i - 1];
-      if (change > 0) gains += change;
-      else losses -= change;
+
+      if (change > 0) {
+        gains += change;
+      } else {
+        losses -= change;
+      }
     }
 
     const averageGain = gains / period;
     const averageLoss = losses / period;
 
-    if (averageLoss === 0) return averageGain === 0 ? 50 : 100;
+    if (averageLoss === 0) {
+      return averageGain === 0 ? 50 : 100;
+    }
+
     const rs = averageGain / averageLoss;
+
     return 100 - 100 / (1 + rs);
   }
 
   analyzeIndicators(candles) {
-    if (!Array.isArray(candles) || candles.length < 60) return null;
+    if (!Array.isArray(candles) || candles.length < 60) {
+      return null;
+    }
 
     const closes = candles.map(c => c.close);
     const volumes = candles.map(c => c.volume);
@@ -341,8 +410,10 @@ export class TradeState {
     const rsi = this.rsi(closes, 14);
 
     const recentVolume = volumes.slice(-20);
+
     const averageVolume =
-      recentVolume.reduce((sum, value) => sum + value, 0) / recentVolume.length;
+      recentVolume.reduce((sum, value) => sum + value, 0) /
+      recentVolume.length;
 
     const volumeRatio = averageVolume > 0
       ? volumes[volumes.length - 1] / averageVolume
@@ -392,6 +463,7 @@ export class TradeState {
 
     s.score = checks.filter(Boolean).length;
     s.lastSignal = checks.every(Boolean) ? "COMPRA" : "AGUARDAR";
+
     s.decision = checks.every(Boolean)
       ? "Todos os critérios de compra foram atendidos"
       : "Critérios conservadores não atendidos";
@@ -402,22 +474,31 @@ export class TradeState {
 
     await this.save();
   }
-    async openPosition() {
+
+  async openPosition() {
     const d = await this.getData();
     const s = d.state;
 
-    if (s.position || !d.robotEnabled) return;
+    if (s.position || !d.robotEnabled) {
+      return;
+    }
 
     const price = s.price > 0 ? s.price : await this.getPrice();
     const investment = s.balance * d.settings.positionFraction;
 
-    if (!Number.isFinite(investment) || investment <= 0 || price <= 0) return;
-    if (s.balance < investment * (1 + d.settings.feePct)) return;
+    if (!Number.isFinite(investment) || investment <= 0 || price <= 0) {
+      return;
+    }
+
+    if (s.balance < investment * (1 + d.settings.feePct)) {
+      return;
+    }
 
     const quantity = investment / price;
     const fee = investment * d.settings.feePct;
 
     s.balance -= investment + fee;
+
     s.position = {
       entry: price,
       quantity,
@@ -429,6 +510,7 @@ export class TradeState {
     };
 
     s.decision = "Compra simulada aberta";
+
     await this.save();
   }
 
@@ -436,7 +518,9 @@ export class TradeState {
     const d = await this.getData();
     const s = d.state;
 
-    if (!d.robotEnabled || !s.position) return;
+    if (!d.robotEnabled || !s.position) {
+      return;
+    }
 
     const price = await this.getPrice();
     s.price = price;
@@ -455,11 +539,15 @@ export class TradeState {
     const s = d.state;
     const p = s.position;
 
-    if (!p) return;
+    if (!p) {
+      return;
+    }
 
     const gross = p.quantity * price;
     const exitFee = gross * d.settings.feePct;
-    const result = gross - exitFee - p.investment - (p.entryFee || 0);
+
+    const result =
+      gross - exitFee - p.investment - (p.entryFee || 0);
 
     s.balance += gross - exitFee;
 
@@ -477,13 +565,16 @@ export class TradeState {
     s.history = s.history.slice(0, 50);
     s.position = null;
     s.decision = `${reason} executado na simulação`;
+
     await this.save();
   }
 
   async alarm() {
     const d = await this.getData();
 
-    if (!d.robotEnabled) return;
+    if (!d.robotEnabled) {
+      return;
+    }
 
     if (Date.now() - d.lastHeartbeat > 30000) {
       d.robotEnabled = false;
@@ -507,6 +598,7 @@ export class TradeState {
 
       if (candle5m && candle5m.time > d.state.lastCandleTime) {
         d.state.candles = await this.loadCandles("5m", 200);
+
         d.state.lastCandleTime = d.state.candles.length
           ? d.state.candles[d.state.candles.length - 1].time
           : d.state.lastCandleTime;
@@ -518,6 +610,7 @@ export class TradeState {
 
       if (candle15m && candle15m.time > d.state.lastCandle15Time) {
         d.state.candles15 = await this.loadCandles("15m", 200);
+
         d.state.lastCandle15Time = d.state.candles15.length
           ? d.state.candles15[d.state.candles15.length - 1].time
           : d.state.lastCandle15Time;
@@ -527,12 +620,17 @@ export class TradeState {
 
       d.state.lastUpdatedAt = Date.now();
       d.state.lastError = null;
+
       await this.save();
 
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error
+        ? error.message
+        : String(error);
+
       d.state.lastError = message;
       d.state.decision = `Erro ao atualizar mercado: ${message}`;
+
       await this.save();
     }
 
@@ -549,6 +647,7 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       const id = env.TRADE_STATE.idFromName("trade-main");
       const stub = env.TRADE_STATE.get(id);
+
       return stub.fetch(request);
     }
 
