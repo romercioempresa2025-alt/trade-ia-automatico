@@ -1,58 +1,646 @@
 
-<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b1224"><title>Trade IA — Simulador automático</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#0b1224;color:#e7edf8;font:16px Arial,sans-serif;padding:18px}
-main{max-width:850px;margin:auto}.muted{color:#9aa9c0}.card{background:#151f34;border:1px solid #2b3d5a;border-radius:20px;padding:20px;margin:16px 0}
-h1{font-size:32px;margin:8px 0}h2{margin:0 0 14px}.pill{display:inline-block;border-radius:20px;padding:8px 12px;background:#263956}
-.status{color:#50d6aa}.wait{color:#ffd36b}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e1729;border:1px solid #2b3d5a;border-radius:14px;padding:15px;min-width:0}.value{font-size:25px;margin-top:8px;overflow-wrap:anywhere}
-button{background:#284f88;color:white;border:0;border-radius:12px;padding:13px 16px;font-size:16px;margin-top:10px}
-table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:10px 5px;border-bottom:1px solid #31415b}
-.note{background:#3b3016;border:1px solid #80652b;color:#f5dfa1;padding:15px;border-radius:14px;line-height:1.5}
-@media(max-width:520px){body{padding:12px}.grid{gap:8px}.card{padding:15px}.value{font-size:21px}table{font-size:12px}}
-</style></head><body><main>
-<div class="muted">PAPER TRADING · BTC/USDT · 5 MINUTOS</div><h1>TRADE IA <span style="color:#83aaff">AUTOMÁTICO</span></h1>
-<p class="muted">O servidor analisa e simula as entradas e saídas. Nenhuma ordem real é enviada.</p>
-<section class="card">
-<div class="grid">
-<div class="tile"><div class="muted">Conexão do servidor</div><div id="connection" class="value">Verificando...</div></div>
-<div class="tile"><div class="muted">BTC/USDT</div><div id="price" class="value">—</div></div>
-<div class="tile"><div class="muted">Decisão</div><div id="decision" class="value wait">AGUARDAR</div></div>
-<div class="tile"><div class="muted">Qualidade técnica</div><div id="score" class="value">—</div></div>
-</div></section>
-<section class="card"><h2>Conta fictícia</h2><div class="grid">
-<div class="tile"><div class="muted">Saldo disponível</div><div id="balance" class="value">—</div></div>
-<div class="tile"><div class="muted">Resultado líquido acumulado</div><div id="pnl" class="value">—</div></div>
-<div class="tile"><div class="muted">Posição</div><div id="position" class="value">Nenhuma</div></div>
-<div class="tile"><div class="muted">Operações encerradas</div><div id="count" class="value">0</div></div>
-</div><p class="muted" id="positionDetails"></p></section>
-<section class="card"><h2>Filtros da última análise</h2><div id="reasons" class="muted">Aguardando dados...</div></section>
-<section class="card"><h2>Histórico de operações automáticas</h2><div style="overflow-x:auto"><table><thead><tr><th>Fechamento</th><th>Entrada</th><th>Saída</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody id="trades"><tr><td colspan="5">Nenhuma operação encerrada.</td></tr></tbody></table></div>
-<button id="reset">Zerar conta fictícia e histórico</button></section>
-<div class="note"><b>Importante:</b> o motor automático roda no servidor, não no celular. Ele só continuará ativo se o serviço de hospedagem mantiver o servidor ligado. Esta versão é experimental, não foi validada para uso financeiro e não garante lucro. Se stop e alvo forem atingidos no mesmo candle, o simulador considera o stop primeiro.</div>
-<p class="muted">Atualização da tela: a cada 5 segundos. Saldo inicial fictício: US$ 1.000. Cada entrada usa 10% do saldo; stop 1%; alvo 1,5%; taxa simulada 0,1% por lado.</p>
-</main>
-<script>
-const $=id=>document.getElementById(id), money=n=>Number(n||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
-async function refresh(){
- try{
-  const r=await fetch("/api/state",{cache:"no-store"});const d=await r.json(),s=d.state,sg=d.signal;
-  $("connection").textContent=d.connected?"Conectado no servidor":"Reconectando";
-  $("connection").className="value "+(d.connected?"status":"wait");
-  $("price").textContent=d.price?money(d.price):"—";
-  $("decision").textContent=sg.decision;$("decision").className="value "+(sg.decision==="COMPRA SIMULADA"?"status":"wait");
-  $("score").textContent=(sg.score??"—")+"/100";
-  $("balance").textContent=money(s.balance);
-  const pnl=s.trades.reduce((a,t)=>a+t.result,0);
-  $("pnl").textContent=money(pnl);
-  $("count").textContent=s.trades.length;
-  $("position").textContent=s.position?"COMPRA SIMULADA":"Nenhuma";
-  $("positionDetails").textContent=s.position?`Entrada: ${money(s.position.entryPrice)} · Stop: ${money(s.position.stopPrice)} · Alvo: ${money(s.position.targetPrice)}`:"Sem posição aberta.";
-  $("reasons").innerHTML=(sg.reasons||[]).map(x=>`<p>• ${x}</p>`).join("")||"Aguardando dados suficientes.";
-  $("trades").innerHTML=s.trades.length?s.trades.slice(0,30).map(t=>`<tr><td>${new Date(t.closedAt).toLocaleString("pt-BR")}</td><td>${money(t.entryPrice)}</td><td>${money(t.exitPrice)}</td><td>${money(t.result)}</td><td>${t.reason}</td></tr>`).join(""):'<tr><td colspan="5">Nenhuma operação encerrada.</td></tr>';
- }catch(e){$("connection").textContent="Servidor indisponível";}
-}
-$("reset").onclick=async()=>{if(confirm("Tem certeza? Isso apaga o histórico e reinicia os US$ 1.000 fictícios.")){await fetch("/api/reset",{method:"POST"});refresh();}};
-refresh();setInterval(refresh,5000);
-</script></body></html>
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trade IA - Bitcoin</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #101722;
+      color: #f1f5f9;
+      font-family: Arial, sans-serif;
+    }
+
+    .container {
+      max-width: 650px;
+      margin: auto;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+
+    h1 {
+      color: #38bdf8;
+      margin-bottom: 5px;
+    }
+
+    .subtitle {
+      color: #94a3b8;
+      font-size: 13px;
+    }
+
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 17px;
+      margin-bottom: 14px;
+    }
+
+    .label {
+      color: #94a3b8;
+      font-size: 13px;
+      margin-bottom: 7px;
+    }
+
+    .value {
+      font-size: 25px;
+      font-weight: bold;
+    }
+
+    .price {
+      color: #38bdf8;
+      font-size: 30px;
+    }
+
+    .status {
+      display: inline-block;
+      padding: 7px 12px;
+      border-radius: 20px;
+      font-weight: bold;
+      font-size: 13px;
+      background: #475569;
+    }
+
+    .online {
+      background: #14532d;
+      color: #86efac;
+    }
+
+    .offline {
+      background: #7f1d1d;
+      color: #fecaca;
+    }
+
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 9px;
+      padding: 15px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .start {
+      background: #16a34a;
+      color: white;
+    }
+
+    .stop {
+      background: #dc2626;
+      color: white;
+    }
+
+    .reset {
+      background: #475569;
+      color: white;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .small-value {
+      font-size: 18px;
+      font-weight: bold;
+      overflow-wrap: anywhere;
+    }
+
+    .green {
+      color: #4ade80;
+    }
+
+    .red {
+      color: #f87171;
+    }
+
+    .yellow {
+      color: #facc15;
+    }
+
+    .muted {
+      color: #94a3b8;
+      font-size: 13px;
+    }
+
+    .reason {
+      padding: 8px 0;
+      border-bottom: 1px solid #334155;
+      font-size: 13px;
+    }
+
+    .trade {
+      padding: 12px 0;
+      border-bottom: 1px solid #334155;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .notice {
+      background: #422006;
+      color: #fde68a;
+      border: 1px solid #854d0e;
+      padding: 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      line-height: 1.5;
+      margin-bottom: 14px;
+    }
+
+    .protection {
+      background: #064e3b;
+      color: #a7f3d0;
+      padding: 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      margin-top: 10px;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    footer {
+      text-align: center;
+      color: #64748b;
+      font-size: 11px;
+      margin: 20px 0;
+    }
+  </style>
+</head>
+
+<body>
+  <main class="container">
+
+    <header>
+      <h1>TRADE IA</h1>
+      <div class="subtitle">
+        Sistema de análise automática BTC/USDT
+      </div>
+      <div class="subtitle">
+        Estratégia conservadora | Gráfico de 5 minutos
+      </div>
+    </header>
+
+    <div class="notice">
+      <strong>ATENÇÃO:</strong> Este aplicativo está em modo
+      simulador. Não envia ordens reais à Binance.
+      Se o servidor ou a conexão com a Binance cair,
+      o monitoramento de uma posição aberta também será interrompido.
+    </div>
+
+    <section class="card">
+      <div class="label">Estado do robô</div>
+      <div>
+        <span id="robotStatus" class="status offline">
+          DESLIGADO
+        </span>
+      </div>
+
+      <button id="startButton" class="start">
+        LIGAR ROBÔ
+      </button>
+
+      <button id="stopButton" class="stop">
+        DESLIGAR ROBÔ
+      </button>
+
+      <p id="robotMessage" class="muted">
+        O robô está desligado. Nenhuma nova entrada será aberta.
+      </p>
+
+      <div id="protectionMessage" class="protection hidden">
+        Existe uma posição aberta. O servidor continua monitorando
+        o stop-loss e o alvo, mesmo com novas entradas bloqueadas.
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="label">Conexão com a Binance</div>
+      <span id="connectionStatus" class="status offline">
+        AGUARDANDO
+      </span>
+
+      <div class="label" style="margin-top:16px">
+        Preço atual do Bitcoin
+      </div>
+      <div id="price" class="value price">
+        Carregando...
+      </div>
+      <div class="muted">Par BTC/USDT</div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <div class="label">Saldo simulado</div>
+        <div id="balance" class="small-value">--</div>
+      </div>
+
+      <div class="card">
+        <div class="label">Resultado total</div>
+        <div id="profit" class="small-value">--</div>
+      </div>
+
+      <div class="card">
+        <div class="label">Pontuação do sinal</div>
+        <div id="score" class="small-value">--</div>
+      </div>
+
+      <div class="card">
+        <div class="label">Decisão da IA</div>
+        <div id="decision" class="small-value yellow">
+          CARREGANDO
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>ANÁLISE DA ESTRATÉGIA</h3>
+      <div id="reasons" class="muted">
+        Aguardando indicadores...
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>POSIÇÃO ATUAL</h3>
+      <div id="position">
+        Nenhuma posição aberta.
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>HISTÓRICO DE OPERAÇÕES</h3>
+      <div id="history" class="muted">
+        Nenhuma operação realizada.
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>CONTROLE DA CONTA</h3>
+      <p class="muted">
+        Reiniciar a conta simulada zera o saldo e o histórico.
+        Não será permitido reiniciar enquanto existir uma posição aberta.
+      </p>
+
+      <button id="resetButton" class="reset">
+        REINICIAR SIMULAÇÃO
+      </button>
+
+      <div id="resetMessage" class="muted"></div>
+    </section>
+
+    <footer>
+      Trade IA | Simulação de operações | BTC/USDT
+    </footer>
+
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    let robotEnabled = false;
+    let positionOpen = false;
+    let requestInProgress = false;
+
+    function money(value) {
+      if (!Number.isFinite(Number(value))) {
+        return "--";
+      }
+
+      return Number(value).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function priceFormat(value) {
+      if (!Number.isFinite(Number(value))) {
+        return "--";
+      }
+
+      return Number(value).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function setRobotStatus(enabled) {
+      robotEnabled = enabled;
+
+      const status = $("robotStatus");
+
+      status.textContent = enabled ? "LIGADO" : "DESLIGADO";
+      status.className = enabled
+        ? "status online"
+        : "status offline";
+
+      $("startButton").disabled = enabled;
+      $("stopButton").disabled = !enabled;
+
+      $("robotMessage").textContent = enabled
+        ? "Robô ligado. Novas entradas podem ser abertas enquanto o aplicativo confirmar atividade."
+        : "Robô desligado. Novas entradas estão bloqueadas.";
+    }
+
+    function renderPosition(position) {
+      positionOpen = !!position;
+
+      $("protectionMessage").classList.toggle(
+        "hidden",
+        !positionOpen
+      );
+
+      $("resetButton").disabled = positionOpen;
+
+      if (!position) {
+        $("position").textContent = "Nenhuma posição aberta.";
+        return;
+      }
+
+      $("position").innerHTML = `
+        <div class="reason">
+          <strong>POSIÇÃO COMPRADA</strong>
+        </div>
+        <div class="reason">
+          Entrada: US$ ${priceFormat(position.entryPrice)}
+        </div>
+        <div class="reason">
+          Quantidade: ${Number(position.quantity).toFixed(8)} BTC
+        </div>
+        <div class="reason red">
+          Stop-loss: US$ ${priceFormat(position.stopPrice)}
+        </div>
+        <div class="reason green">
+          Alvo: US$ ${priceFormat(position.targetPrice)}
+        </div>
+      `;
+    }
+
+    function renderHistory(trades) {
+      if (!Array.isArray(trades) || trades.length === 0) {
+        $("history").textContent = "Nenhuma operação realizada.";
+        return;
+      }
+
+      $("history").innerHTML = trades.slice(0, 20).map((trade) => {
+        const result = Number(trade.result || 0);
+        const resultClass = result >= 0 ? "green" : "red";
+
+        const opened = trade.openedAt
+          ? new Date(trade.openedAt).toLocaleString("pt-BR")
+          : "--";
+
+        const closed = trade.closedAt
+          ? new Date(trade.closedAt).toLocaleString("pt-BR")
+          : "--";
+
+        return `
+          <div class="trade">
+            <strong class="${resultClass}">
+              ${result >= 0 ? "RESULTADO POSITIVO" : "RESULTADO NEGATIVO"}
+            </strong><br>
+            Entrada: US$ ${priceFormat(trade.entryPrice)}<br>
+            Saída: US$ ${priceFormat(trade.exitPrice)}<br>
+            Resultado: ${result >= 0 ? "+" : ""}US$ ${money(result)}<br>
+            Motivo: ${trade.reason || "--"}<br>
+            Abertura: ${opened}<br>
+            Fechamento: ${closed}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderReasons(reasons) {
+      if (!Array.isArray(reasons) || reasons.length === 0) {
+        $("reasons").textContent = "Aguardando indicadores...";
+        return;
+      }
+
+      $("reasons").innerHTML = reasons.map((reason) => {
+        const item = document.createElement("div");
+        item.className = "reason";
+        item.textContent = reason;
+        return item.outerHTML;
+      }).join("");
+    }
+
+    async function loadState() {
+      try {
+        const response = await fetch("/api/state", {
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          throw new Error("Falha ao consultar servidor");
+        }
+
+        const data = await response.json();
+
+        $("connectionStatus").textContent =
+          data.connected ? "CONECTADO" : "DESCONECTADO";
+
+        $("connectionStatus").className =
+          data.connected
+            ? "status online"
+            : "status offline";
+
+        $("price").textContent =
+          data.price !== null && data.price !== undefined
+            ? "US$ " + priceFormat(data.price)
+            : "Aguardando preço...";
+
+        setRobotStatus(!!data.robotEnabled);
+
+        const account = data.state || {};
+        const balance = Number(account.balance || 0);
+        const initial = Number(
+          account.initialBalance || 1000
+        );
+
+        const profit = balance + (
+          account.position
+            ? Number(account.position.quantity) * Number(data.price || 0)
+            : 0
+        ) - initial;
+
+        $("balance").textContent = "US$ " + money(balance);
+
+        $("profit").textContent =
+          (profit >= 0 ? "+" : "") + "US$ " + money(profit);
+
+        $("profit").className =
+          "small-value " + (profit >= 0 ? "green" : "red");
+
+        const signal = data.signal || {};
+
+        $("score").textContent =
+          Number(signal.score || 0) + "%";
+
+        $("decision").textContent =
+          signal.decision || "AGUARDAR";
+
+        $("decision").className =
+          "small-value " +
+          (signal.decision === "COMPRA SIMULADA"
+            ? "green"
+            : "yellow");
+
+        renderReasons(signal.reasons);
+        renderPosition(account.position);
+        renderHistory(account.trades);
+
+      } catch (error) {
+        $("connectionStatus").textContent = "ERRO DE CONEXÃO";
+        $("connectionStatus").className = "status offline";
+        $("robotMessage").textContent =
+          "Não foi possível consultar o servidor.";
+      }
+    }
+
+    async function postAction(endpoint) {
+      if (requestInProgress) return;
+
+      requestInProgress = true;
+
+      $("startButton").disabled = true;
+      $("stopButton").disabled = true;
+
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          }
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || data.ok === false) {
+          throw new Error(data.error || "Não foi possível executar a ação.");
+        }
+
+        $("robotMessage").textContent = data.message || "Ação realizada.";
+
+        await loadState();
+
+      } catch (error) {
+        $("robotMessage").textContent = error.message;
+      } finally {
+        requestInProgress = false;
+        await loadState();
+      }
+    }
+
+    $("startButton").addEventListener("click", () => {
+      postAction("/api/start");
+    });
+
+    $("stopButton").addEventListener("click", () => {
+      postAction("/api/stop");
+    });
+
+    $("resetButton").addEventListener("click", async () => {
+      if (positionOpen) {
+        $("resetMessage").textContent =
+          "Existe uma posição aberta. Aguarde o encerramento.";
+        return;
+      }
+
+      const confirmed = confirm(
+        "Tem certeza que deseja reiniciar a conta simulada?"
+      );
+
+      if (!confirmed) return;
+
+      try {
+        const response = await fetch("/api/reset", {
+          method: "POST"
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.ok) {
+          throw new Error(data.error || "Erro ao reiniciar.");
+        }
+
+        $("resetMessage").textContent =
+          "Simulação reiniciada com sucesso.";
+
+        await loadState();
+
+      } catch (error) {
+        $("resetMessage").textContent = error.message;
+      }
+    });
+
+    // Confirma atividade somente enquanto a página está visível.
+    async function sendHeartbeat() {
+      if (!robotEnabled || document.visibilityState !== "visible") {
+        return;
+      }
+
+      try {
+        await fetch("/api/heartbeat", {
+          method: "POST"
+        });
+      } catch (error) {
+        console.log("Falha no heartbeat.");
+      }
+    }
+
+    setInterval(() => {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat();
+        loadState();
+      }
+    }, 10000);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && robotEnabled) {
+        fetch("/api/stop", {
+          method: "POST"
+        }).catch(() => {});
+      } else if (document.visibilityState === "visible") {
+        loadState();
+      }
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (robotEnabled) {
+        fetch("/api/stop", {
+          method: "POST",
+          keepalive: true
+        }).catch(() => {});
+      }
+    });
+
+    loadState();
+
+    setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadState();
+      }
+    }, 5000);
+  </script>
+</body>
+</html>
