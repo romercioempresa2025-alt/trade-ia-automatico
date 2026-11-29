@@ -205,8 +205,7 @@
     <div class="notice">
       <strong>ATENÇÃO:</strong> Este aplicativo está em modo
       simulador. Não envia ordens reais à Binance.
-      Se o servidor ou a conexão com a Binance cair,
-      o monitoramento de uma posição aberta também será interrompido.
+      O robô é um simulador. Ao desligar ou sair da página, a análise e o monitoramento da posição ficam pausados.
     </div>
 
     <section class="card">
@@ -230,13 +229,12 @@
       </p>
 
       <div id="protectionMessage" class="protection hidden">
-        Existe uma posição aberta. O servidor continua monitorando
-        o stop-loss e o alvo, mesmo com novas entradas bloqueadas.
+        O monitoramento da posição depende de o robô estar ligado.
       </div>
     </section>
 
     <section class="card">
-      <div class="label">Conexão com a Binance</div>
+      <div class="label">Conexão com a Binance (preço público)</div>
       <span id="connectionStatus" class="status offline">
         AGUARDANDO
       </span>
@@ -321,55 +319,43 @@
     let robotEnabled = false;
     let positionOpen = false;
     let requestInProgress = false;
+    let livePrice = 0;
 
     function money(value) {
-      if (!Number.isFinite(Number(value))) {
-        return "--";
-      }
-
-      return Number(value).toLocaleString("pt-BR", {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return "--";
+      return n.toLocaleString("pt-BR", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       });
     }
 
     function priceFormat(value) {
-      if (!Number.isFinite(Number(value))) {
-        return "--";
-      }
-
-      return Number(value).toLocaleString("en-US", {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n <= 0) return "--";
+      return n.toLocaleString("en-US", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       });
     }
 
     function setRobotStatus(enabled) {
-      robotEnabled = enabled;
-
+      robotEnabled = !!enabled;
       const status = $("robotStatus");
 
-      status.textContent = enabled ? "LIGADO" : "DESLIGADO";
-      status.className = enabled
-        ? "status online"
-        : "status offline";
+      status.textContent = robotEnabled ? "LIGADO" : "DESLIGADO";
+      status.className = robotEnabled ? "status online" : "status offline";
+      $("startButton").disabled = robotEnabled || requestInProgress;
+      $("stopButton").disabled = !robotEnabled || requestInProgress;
 
-      $("startButton").disabled = enabled;
-      $("stopButton").disabled = !enabled;
-
-      $("robotMessage").textContent = enabled
-        ? "Robô ligado. Novas entradas podem ser abertas enquanto o aplicativo confirmar atividade."
-        : "Robô desligado. Novas entradas estão bloqueadas.";
+      $("robotMessage").textContent = robotEnabled
+        ? "Robô ligado. A análise e a simulação estão ativas enquanto esta página permanecer aberta."
+        : "Robô desligado. A análise e o monitoramento estão pausados.";
     }
 
-    function renderPosition(position) {
+    function renderPosition(position, monitoring) {
       positionOpen = !!position;
-
-      $("protectionMessage").classList.toggle(
-        "hidden",
-        !positionOpen
-      );
-
+      $("protectionMessage").classList.toggle("hidden", !positionOpen);
       $("resetButton").disabled = positionOpen;
 
       if (!position) {
@@ -377,22 +363,16 @@
         return;
       }
 
+      $("protectionMessage").textContent = monitoring
+        ? "Existe uma posição aberta. O robô está monitorando stop-loss e alvo enquanto estiver ligado."
+        : "Existe uma posição aberta, mas o robô está desligado. O monitoramento está pausado; religue para continuar a simulação.";
+
       $("position").innerHTML = `
-        <div class="reason">
-          <strong>POSIÇÃO COMPRADA</strong>
-        </div>
-        <div class="reason">
-          Entrada: US$ ${priceFormat(position.entryPrice)}
-        </div>
-        <div class="reason">
-          Quantidade: ${Number(position.quantity).toFixed(8)} BTC
-        </div>
-        <div class="reason red">
-          Stop-loss: US$ ${priceFormat(position.stopPrice)}
-        </div>
-        <div class="reason green">
-          Alvo: US$ ${priceFormat(position.targetPrice)}
-        </div>
+        <div class="reason"><strong>POSIÇÃO COMPRADA (SIMULAÇÃO)</strong></div>
+        <div class="reason">Entrada: US$ ${priceFormat(position.entry)}</div>
+        <div class="reason">Quantidade: ${Number(position.quantity || 0).toFixed(8)} BTC</div>
+        <div class="reason red">Stop-loss: US$ ${priceFormat(position.stop)}</div>
+        <div class="reason green">Alvo: US$ ${priceFormat(position.target)}</div>
       `;
     }
 
@@ -405,22 +385,18 @@
       $("history").innerHTML = trades.slice(0, 20).map((trade) => {
         const result = Number(trade.result || 0);
         const resultClass = result >= 0 ? "green" : "red";
-
         const opened = trade.openedAt
-          ? new Date(trade.openedAt).toLocaleString("pt-BR")
-          : "--";
-
+          ? new Date(trade.openedAt).toLocaleString("pt-BR") : "--";
         const closed = trade.closedAt
-          ? new Date(trade.closedAt).toLocaleString("pt-BR")
-          : "--";
+          ? new Date(trade.closedAt).toLocaleString("pt-BR") : "--";
 
         return `
           <div class="trade">
             <strong class="${resultClass}">
               ${result >= 0 ? "RESULTADO POSITIVO" : "RESULTADO NEGATIVO"}
             </strong><br>
-            Entrada: US$ ${priceFormat(trade.entryPrice)}<br>
-            Saída: US$ ${priceFormat(trade.exitPrice)}<br>
+            Entrada: US$ ${priceFormat(trade.entry)}<br>
+            Saída: US$ ${priceFormat(trade.exit)}<br>
             Resultado: ${result >= 0 ? "+" : ""}US$ ${money(result)}<br>
             Motivo: ${trade.reason || "--"}<br>
             Abertura: ${opened}<br>
@@ -430,119 +406,101 @@
       }).join("");
     }
 
-    function renderReasons(reasons) {
-      if (!Array.isArray(reasons) || reasons.length === 0) {
-        $("reasons").textContent = "Aguardando indicadores...";
+    function renderReasons(data) {
+      const score = Number(data.score || 0);
+      const labels = [
+        "Tendência de alta no gráfico de 5 minutos",
+        "Tendência de alta no gráfico de 15 minutos",
+        "RSI dentro da faixa conservadora",
+        "MACD positivo",
+        "Volume acima do mínimo definido",
+        "Rompimento da máxima anterior"
+      ];
+
+      if (!Array.isArray(data.candles) || data.candles.length === 0) {
+        $("reasons").textContent = "Os indicadores serão avaliados quando o robô for ligado e os candles forem carregados.";
         return;
       }
 
-      $("reasons").innerHTML = reasons.map((reason) => {
-        const item = document.createElement("div");
-        item.className = "reason";
-        item.textContent = reason;
-        return item.outerHTML;
-      }).join("");
+      $("reasons").innerHTML = `
+        <div class="reason">Critérios aprovados: ${score} de 6</div>
+        ${labels.map(label => `<div class="reason">${label}</div>`).join("")}
+      `;
+    }
+
+    async function updateBinancePrice() {
+      try {
+        const response = await fetch(
+          "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+          { cache: "no-store" }
+        );
+        if (!response.ok) throw new Error("Preço indisponível");
+        const result = await response.json();
+        livePrice = Number(result.price);
+
+        if (livePrice > 0) {
+          $("price").textContent = "US$ " + priceFormat(livePrice);
+          $("connectionStatus").textContent = "CONECTADO";
+          $("connectionStatus").className = "status online";
+        }
+      } catch (error) {
+        $("connectionStatus").textContent = "BINANCE INDISPONÍVEL";
+        $("connectionStatus").className = "status offline";
+      }
     }
 
     async function loadState() {
       try {
-        const response = await fetch("/api/state", {
-          cache: "no-store"
-        });
-
-        if (!response.ok) {
-          throw new Error("Falha ao consultar servidor");
-        }
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error("Falha ao consultar o servidor");
 
         const data = await response.json();
 
-        $("connectionStatus").textContent =
-          data.connected ? "CONECTADO" : "DESCONECTADO";
-
-        $("connectionStatus").className =
-          data.connected
-            ? "status online"
-            : "status offline";
-
-        $("price").textContent =
-          data.price !== null && data.price !== undefined
-            ? "US$ " + priceFormat(data.price)
-            : "Aguardando preço...";
-
-        setRobotStatus(!!data.robotEnabled);
-
-        const account = data.state || {};
-        const balance = Number(account.balance || 0);
-        const initial = Number(
-          account.initialBalance || 1000
-        );
-
-        const profit = balance + (
-          account.position
-            ? Number(account.position.quantity) * Number(data.price || 0)
-            : 0
-        ) - initial;
+        setRobotStatus(data.robotEnabled);
+        const balance = Number(data.balance ?? 1000);
+        const initial = Number(data.initialBalance ?? 1000);
+        const price = Number(data.price) > 0 ? Number(data.price) : livePrice;
+        const position = data.position || null;
 
         $("balance").textContent = "US$ " + money(balance);
 
+        const profit = balance + (
+          position ? Number(position.quantity || 0) * price : 0
+        ) - initial;
+
         $("profit").textContent =
           (profit >= 0 ? "+" : "") + "US$ " + money(profit);
-
         $("profit").className =
           "small-value " + (profit >= 0 ? "green" : "red");
 
-        const signal = data.signal || {};
-
         $("score").textContent =
-          Number(signal.score || 0) + "%";
+          Math.round((Number(data.score || 0) / 6) * 100) + "%";
 
-        $("decision").textContent =
-          signal.decision || "AGUARDAR";
-
+        $("decision").textContent = data.decision || data.lastSignal || "AGUARDAR";
         $("decision").className =
-          "small-value " +
-          (signal.decision === "COMPRA SIMULADA"
-            ? "green"
-            : "yellow");
+          "small-value " + (data.lastSignal === "COMPRA" ? "green" : "yellow");
 
-        renderReasons(signal.reasons);
-        renderPosition(account.position);
-        renderHistory(account.trades);
-
+        renderReasons(data);
+        renderPosition(position, !!data.positionMonitoring);
+        renderHistory(data.history);
       } catch (error) {
-        $("connectionStatus").textContent = "ERRO DE CONEXÃO";
-        $("connectionStatus").className = "status offline";
-        $("robotMessage").textContent =
-          "Não foi possível consultar o servidor.";
+        $("robotMessage").textContent = "Não foi possível consultar o servidor: " + error.message;
       }
     }
 
     async function postAction(endpoint) {
       if (requestInProgress) return;
-
       requestInProgress = true;
-
       $("startButton").disabled = true;
       $("stopButton").disabled = true;
 
       try {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          }
-        });
-
+        const response = await fetch(endpoint, { method: "POST" });
         const data = await response.json();
-
-        if (!response.ok || data.ok === false) {
+        if (!response.ok || data.success === false || data.error) {
           throw new Error(data.error || "Não foi possível executar a ação.");
         }
-
-        $("robotMessage").textContent = data.message || "Ação realizada.";
-
         await loadState();
-
       } catch (error) {
         $("robotMessage").textContent = error.message;
       } finally {
@@ -561,48 +519,29 @@
 
     $("resetButton").addEventListener("click", async () => {
       if (positionOpen) {
-        $("resetMessage").textContent =
-          "Existe uma posição aberta. Aguarde o encerramento.";
+        $("resetMessage").textContent = "Existe uma posição aberta. Não é possível reiniciar.";
         return;
       }
 
-      const confirmed = confirm(
-        "Tem certeza que deseja reiniciar a conta simulada?"
-      );
-
-      if (!confirmed) return;
+      if (!confirm("Tem certeza que deseja reiniciar a conta simulada?")) return;
 
       try {
-        const response = await fetch("/api/reset", {
-          method: "POST"
-        });
-
+        const response = await fetch("/api/reset", { method: "POST" });
         const data = await response.json();
-
-        if (!response.ok || !data.ok) {
+        if (!response.ok || data.success === false || data.error) {
           throw new Error(data.error || "Erro ao reiniciar.");
         }
-
-        $("resetMessage").textContent =
-          "Simulação reiniciada com sucesso.";
-
+        $("resetMessage").textContent = "Simulação reiniciada com sucesso.";
         await loadState();
-
       } catch (error) {
         $("resetMessage").textContent = error.message;
       }
     });
 
-    // Confirma atividade somente enquanto a página está visível.
     async function sendHeartbeat() {
-      if (!robotEnabled || document.visibilityState !== "visible") {
-        return;
-      }
-
+      if (!robotEnabled || document.visibilityState !== "visible") return;
       try {
-        await fetch("/api/heartbeat", {
-          method: "POST"
-        });
+        await fetch("/api/heartbeat", { method: "POST" });
       } catch (error) {
         console.log("Falha no heartbeat.");
       }
@@ -612,34 +551,30 @@
       if (document.visibilityState === "visible") {
         sendHeartbeat();
         loadState();
+        updateBinancePrice();
       }
     }, 10000);
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden" && robotEnabled) {
-        fetch("/api/stop", {
-          method: "POST"
-        }).catch(() => {});
+        fetch("/api/stop", { method: "POST" }).catch(() => {});
       } else if (document.visibilityState === "visible") {
         loadState();
+        updateBinancePrice();
       }
     });
 
     window.addEventListener("pagehide", () => {
       if (robotEnabled) {
-        fetch("/api/stop", {
-          method: "POST",
-          keepalive: true
-        }).catch(() => {});
+        fetch("/api/stop", { method: "POST", keepalive: true }).catch(() => {});
       }
     });
 
     loadState();
+    updateBinancePrice();
 
     setInterval(() => {
-      if (document.visibilityState === "visible") {
-        loadState();
-      }
+      if (document.visibilityState === "visible") loadState();
     }, 5000);
   </script>
 </body>
