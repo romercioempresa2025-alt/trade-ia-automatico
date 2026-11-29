@@ -1,9 +1,9 @@
 
 const OKX = "https://www.okx.com/api/v5";
 
-const POLL_INTERVAL_MS = 30000;
+const POLL_INTERVAL_MS = 60000;
 const HEARTBEAT_TIMEOUT_MS = 60000;
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 2;
 
 const DEFAULT_DATA = {
   robotEnabled: false,
@@ -81,6 +81,7 @@ export class TradeState {
   }
 
   async save() {
+    await this.getData();
     await this.ctx.storage.put("data", this.data);
   }
 
@@ -88,27 +89,45 @@ export class TradeState {
     const url = new URL(request.url);
 
     try {
-      if (request.method === "GET" && url.pathname === "/api/state") {
+      if (
+        request.method === "GET" &&
+        url.pathname === "/api/state"
+      ) {
         return this.json(await this.getStatus());
       }
 
-      if (request.method === "POST" && url.pathname === "/api/start") {
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/start"
+      ) {
         return await this.start();
       }
 
-      if (request.method === "POST" && url.pathname === "/api/stop") {
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/stop"
+      ) {
         return await this.stop();
       }
 
-      if (request.method === "POST" && url.pathname === "/api/heartbeat") {
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/heartbeat"
+      ) {
         return await this.heartbeat();
       }
 
-      if (request.method === "POST" && url.pathname === "/api/reset") {
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/reset"
+      ) {
         return await this.reset();
       }
 
-      return this.json({ error: "Rota não encontrada" }, 404);
+      return this.json(
+        { error: "Rota não encontrada" },
+        404
+      );
 
     } catch (error) {
       const message = error instanceof Error
@@ -135,7 +154,8 @@ export class TradeState {
     return {
       ...d.state,
       robotEnabled: d.robotEnabled,
-      positionMonitoring: d.robotEnabled && !!d.state.position,
+      positionMonitoring:
+        d.robotEnabled && !!d.state.position,
       settings: d.settings,
       candleCount5m: d.state.candles.length,
       candleCount15m: d.state.candles15.length,
@@ -149,7 +169,8 @@ export class TradeState {
     d.robotEnabled = true;
     d.lastHeartbeat = Date.now();
     d.state.lastError = null;
-    d.state.decision = "Conectando à OKX e carregando candles...";
+    d.state.decision =
+      "Conectando à OKX e carregando candles...";
 
     await this.save();
 
@@ -189,9 +210,11 @@ export class TradeState {
       d.robotEnabled = false;
       d.state.lastSignal = "AGUARDAR";
       d.state.lastError = message;
-      d.state.decision = `Não foi possível iniciar: ${message}`;
+      d.state.decision =
+        `Não foi possível iniciar: ${message}`;
 
       await this.save();
+      await this.ctx.storage.deleteAlarm();
 
       return this.json({
         success: false,
@@ -211,6 +234,7 @@ export class TradeState {
       : "Robô desligado";
 
     await this.save();
+    await this.ctx.storage.deleteAlarm();
 
     return this.json({
       success: true,
@@ -235,7 +259,8 @@ export class TradeState {
     if (d.state.position) {
       return this.json({
         success: false,
-        error: "Feche a posição simulada antes de reiniciar."
+        error:
+          "Feche a posição simulada antes de reiniciar."
       }, 409);
     }
 
@@ -288,13 +313,14 @@ export class TradeState {
         }
 
         await new Promise(resolve =>
-          setTimeout(resolve, 1000 * (attempt + 1))
+          setTimeout(resolve, 1500 * (attempt + 1))
         );
 
         continue;
       }
 
-      const retryable = response.status === 429 ||
+      const retryable =
+        response.status === 429 ||
         response.status >= 500;
 
       if (!response.ok && !retryable) {
@@ -316,18 +342,23 @@ export class TradeState {
           response.headers.get("Retry-After")
         );
 
-        const delay = Number.isFinite(retryAfter) && retryAfter > 0
-          ? Math.min(retryAfter * 1000, 5000)
-          : 1000 * (attempt + 1);
+        const delay =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 10000)
+            : 2000 * (attempt + 1);
 
-        await new Promise(resolve => setTimeout(resolve, delay));
+        await new Promise(resolve =>
+          setTimeout(resolve, delay)
+        );
+
         continue;
       }
 
       const payload = await response.json();
 
       if (payload.code === "50011") {
-        lastError = payload.msg || "Limite de requisições atingido";
+        lastError =
+          payload.msg || "Limite de requisições atingido";
 
         if (attempt === MAX_RETRIES) {
           throw new Error(
@@ -336,7 +367,7 @@ export class TradeState {
         }
 
         await new Promise(resolve =>
-          setTimeout(resolve, 1000 * (attempt + 1))
+          setTimeout(resolve, 2000 * (attempt + 1))
         );
 
         continue;
@@ -375,7 +406,9 @@ export class TradeState {
     }
 
     return payload.data
-      .filter(row => Array.isArray(row) && row[8] === "1")
+      .filter(row =>
+        Array.isArray(row) && row[8] === "1"
+      )
       .map(row => ({
         time: Number(row[0]),
         open: Number(row[1]),
@@ -395,40 +428,67 @@ export class TradeState {
       )
       .sort((a, b) => a.time - b.time);
   }
-  async getPrice() {
-    const url = `${OKX}/market/ticker?instId=BTC-USDT`;
-    const data = await this.requestOKX(url, "preço do Bitcoin");
 
-    if (!data.data || !data.data[0] || !data.data[0].last) {
-      throw new Error("A OKX não retornou um preço válido para o BTC.");
+  async getPrice() {
+    const url =
+      `${OKX}/market/ticker?instId=BTC-USDT`;
+
+    const data = await this.requestOKX(
+      url,
+      "preço do Bitcoin"
+    );
+
+    if (
+      !data.data ||
+      !data.data[0] ||
+      !data.data[0].last
+    ) {
+      throw new Error(
+        "A OKX não retornou um preço válido para o BTC."
+      );
     }
 
     const price = Number(data.data[0].last);
 
     if (!Number.isFinite(price) || price <= 0) {
-      throw new Error("Preço recebido da OKX é inválido.");
+      throw new Error(
+        "Preço recebido da OKX é inválido."
+      );
     }
 
     return price;
   }
 
   async updateMarket() {
-    // Consultas sequenciais para evitar picos de requisições.
-    const candles5m = await this.loadCandles("5m", 200);
-    const candles15m = await this.loadCandles("15m", 200);
+    await this.getData();
+
+    const candles5m =
+      await this.loadCandles("5m", 200);
+
+    const candles15m =
+      await this.loadCandles("15m", 200);
+
     const price = await this.getPrice();
 
-    if (candles5m.length < 60 || candles15m.length < 60) {
-      throw new Error("A OKX retornou poucas velas para a análise.");
+    if (
+      candles5m.length < 60 ||
+      candles15m.length < 60
+    ) {
+      throw new Error(
+        "A OKX retornou poucas velas para a análise."
+      );
     }
 
     this.data.state.candles = candles5m;
     this.data.state.candles15 = candles15m;
     this.data.state.price = price;
+
     this.data.state.lastCandleTime =
       candles5m[candles5m.length - 1].time;
+
     this.data.state.lastCandle15Time =
       candles15m[candles15m.length - 1].time;
+
     this.data.state.lastUpdatedAt = Date.now();
     this.data.state.lastError = null;
 
@@ -436,7 +496,10 @@ export class TradeState {
   }
 
   ema(values, period) {
-    if (!Array.isArray(values) || values.length < period) {
+    if (
+      !Array.isArray(values) ||
+      values.length < period
+    ) {
       return null;
     }
 
@@ -444,7 +507,8 @@ export class TradeState {
 
     let result = values
       .slice(0, period)
-      .reduce((sum, value) => sum + value, 0) / period;
+      .reduce((sum, value) => sum + value, 0) /
+      period;
 
     for (let i = period; i < values.length; i++) {
       result =
@@ -455,7 +519,10 @@ export class TradeState {
   }
 
   rsi(values, period = 14) {
-    if (!Array.isArray(values) || values.length <= period) {
+    if (
+      !Array.isArray(values) ||
+      values.length <= period
+    ) {
       return null;
     }
 
@@ -475,34 +542,49 @@ export class TradeState {
     let averageGain = gains / period;
     let averageLoss = losses / period;
 
-    for (let i = period + 1; i < values.length; i++) {
+    for (
+      let i = period + 1;
+      i < values.length;
+      i++
+    ) {
       const change = values[i] - values[i - 1];
       const gain = Math.max(change, 0);
       const loss = Math.max(-change, 0);
 
       averageGain =
-        (averageGain * (period - 1) + gain) / period;
+        (averageGain * (period - 1) + gain) /
+        period;
 
       averageLoss =
-        (averageLoss * (period - 1) + loss) / period;
+        (averageLoss * (period - 1) + loss) /
+        period;
     }
 
     if (averageLoss === 0) {
       return averageGain === 0 ? 50 : 100;
     }
 
-    const relativeStrength = averageGain / averageLoss;
+    const relativeStrength =
+      averageGain / averageLoss;
 
     return 100 - 100 / (1 + relativeStrength);
   }
 
   analyzeIndicators(candles) {
-    if (!Array.isArray(candles) || candles.length < 60) {
-      throw new Error("Não há velas suficientes para calcular os indicadores.");
+    if (
+      !Array.isArray(candles) ||
+      candles.length < 60
+    ) {
+      throw new Error(
+        "Não há velas suficientes para calcular os indicadores."
+      );
     }
 
-    const closes = candles.map(candle => candle.close);
-    const volumes = candles.map(candle => candle.volume);
+    const closes =
+      candles.map(candle => candle.close);
+
+    const volumes =
+      candles.map(candle => candle.volume);
 
     const ema9 = this.ema(closes, 9);
     const ema21 = this.ema(closes, 21);
@@ -510,18 +592,29 @@ export class TradeState {
     const ema50 = this.ema(closes, 50);
     const rsi14 = this.rsi(closes, 14);
 
-    const current = candles[candles.length - 1];
-    const previous = candles[candles.length - 2];
+    const current =
+      candles[candles.length - 1];
 
-    const previousVolumes = volumes.slice(-21, -1);
+    const previous =
+      candles[candles.length - 2];
+
+    const previousVolumes =
+      volumes.slice(-21, -1);
+
     const averageVolume =
-      previousVolumes.reduce((sum, value) => sum + value, 0) /
+      previousVolumes.reduce(
+        (sum, value) => sum + value,
+        0
+      ) /
       Math.max(previousVolumes.length, 1);
 
     const volumeRatio =
-      averageVolume > 0 ? current.volume / averageVolume : 0;
+      averageVolume > 0
+        ? current.volume / averageVolume
+        : 0;
 
-    const breakout = current.close > previous.high;
+    const breakout =
+      current.close > previous.high;
 
     return {
       price: current.close,
@@ -532,33 +625,45 @@ export class TradeState {
       rsi: rsi14,
       volumeRatio,
       breakout,
-      bullish: ema20 !== null &&
+      bullish:
+        ema20 !== null &&
         ema50 !== null &&
         current.close > ema20 &&
         ema20 > ema50
     };
   }
+
   async analyze() {
+    await this.getData();
+
     const candles5m = this.data.state.candles;
     const candles15m = this.data.state.candles15;
 
-    const indicators5m = this.analyzeIndicators(candles5m);
-    const indicators15m = this.analyzeIndicators(candles15m);
+    const indicators5m =
+      this.analyzeIndicators(candles5m);
+
+    const indicators15m =
+      this.analyzeIndicators(candles15m);
 
     const checks = [
       indicators5m.bullish,
       indicators15m.bullish,
-      indicators5m.rsi >= 50 && indicators5m.rsi <= 65,
+      indicators5m.rsi >= 50 &&
+        indicators5m.rsi <= 65,
       indicators5m.ema9 > indicators5m.ema21,
-      indicators5m.volumeRatio >= this.data.settings.minVolumeRatio,
+      indicators5m.volumeRatio >=
+        this.data.settings.minVolumeRatio,
       indicators5m.breakout
     ];
 
     const score = checks.filter(Boolean).length;
     const signal = score === 6 ? "COMPRA" : "AGUARDAR";
 
-    this.data.state.score = Math.round((score / 6) * 100);
+    // Guarda a quantidade de critérios: 0 a 6.
+    this.data.state.score = score;
+
     this.data.state.lastSignal = signal;
+
     this.data.state.decision =
       `${score}/6 critérios atendidos. ` +
       (signal === "COMPRA"
@@ -577,15 +682,23 @@ export class TradeState {
   }
 
   async openPosition(price) {
-    if (!this.data.robotEnabled || this.data.state.position) {
+    await this.getData();
+
+    if (
+      !this.data.robotEnabled ||
+      this.data.state.position
+    ) {
       return;
     }
 
     const balance = this.data.state.balance;
+
     const investment =
       balance * this.data.settings.positionFraction;
 
-    const fee = investment * this.data.settings.feePct;
+    const fee =
+      investment * this.data.settings.feePct;
+
     const quantity = investment / price;
 
     if (
@@ -594,7 +707,9 @@ export class TradeState {
       investment <= 0 ||
       investment + fee > balance
     ) {
-      throw new Error("Não foi possível abrir a posição simulada: valores inválidos.");
+      throw new Error(
+        "Não foi possível abrir a posição simulada: valores inválidos."
+      );
     }
 
     this.data.state.balance -= investment + fee;
@@ -604,8 +719,10 @@ export class TradeState {
       quantity,
       investment,
       entryFee: fee,
-      stop: price * (1 - this.data.settings.stopPct),
-      target: price * (1 + this.data.settings.targetPct),
+      stop:
+        price * (1 - this.data.settings.stopPct),
+      target:
+        price * (1 + this.data.settings.targetPct),
       openedAt: Date.now()
     };
 
@@ -616,9 +733,14 @@ export class TradeState {
   }
 
   async monitorPosition(price) {
+    await this.getData();
+
     const position = this.data.state.position;
 
-    if (!this.data.robotEnabled || !position) {
+    if (
+      !this.data.robotEnabled ||
+      !position
+    ) {
       return;
     }
 
@@ -633,14 +755,22 @@ export class TradeState {
   }
 
   async closePosition(price, reason) {
+    await this.getData();
+
     const position = this.data.state.position;
 
-    if (!position || !Number.isFinite(price) || price <= 0) {
+    if (
+      !position ||
+      !Number.isFinite(price) ||
+      price <= 0
+    ) {
       return;
     }
 
     const gross = position.quantity * price;
-    const exitFee = gross * this.data.settings.feePct;
+
+    const exitFee =
+      gross * this.data.settings.feePct;
 
     const result =
       gross -
@@ -667,12 +797,17 @@ export class TradeState {
       this.data.state.history.slice(0, 50);
 
     this.data.state.position = null;
+
     this.data.state.decision =
       `${reason}. Resultado simulado: ${result >= 0 ? "+" : ""}${result.toFixed(2)} USDT.`;
 
     await this.save();
   }
+
   async alarm() {
+    // Carrega os dados antes de acessar robotEnabled.
+    await this.getData();
+
     if (!this.data.robotEnabled) {
       return;
     }
@@ -682,16 +817,24 @@ export class TradeState {
 
     if (heartbeatAge > HEARTBEAT_TIMEOUT_MS) {
       this.data.robotEnabled = false;
+
       this.data.state.decision =
         "Robô pausado: conexão com a página interrompida.";
+
       await this.save();
+      await this.ctx.storage.deleteAlarm();
+
       return;
     }
 
     try {
-      // Consultas sequenciais para reduzir o risco de limite de requisições.
-      const latest5m = await this.loadCandles("5m", 5);
-      const latest15m = await this.loadCandles("15m", 5);
+      // Consultas sequenciais para reduzir requisições.
+      const latest5m =
+        await this.loadCandles("5m", 5);
+
+      const latest15m =
+        await this.loadCandles("15m", 5);
+
       const price = await this.getPrice();
 
       await this.monitorPosition(price);
@@ -710,12 +853,15 @@ export class TradeState {
         candle5m &&
         candle5m.time > this.data.state.lastCandleTime
       ) {
-        const candles = await this.loadCandles("5m", 200);
+        const candles =
+          await this.loadCandles("5m", 200);
 
         if (candles.length >= 60) {
           this.data.state.candles = candles;
+
           this.data.state.lastCandleTime =
             candles[candles.length - 1].time;
+
           shouldAnalyze = true;
         }
       }
@@ -724,12 +870,15 @@ export class TradeState {
         candle15m &&
         candle15m.time > this.data.state.lastCandle15Time
       ) {
-        const candles = await this.loadCandles("15m", 200);
+        const candles =
+          await this.loadCandles("15m", 200);
 
         if (candles.length >= 60) {
           this.data.state.candles15 = candles;
+
           this.data.state.lastCandle15Time =
             candles[candles.length - 1].time;
+
           shouldAnalyze = true;
         }
       }
@@ -742,9 +891,11 @@ export class TradeState {
       this.data.state.lastError = null;
 
       await this.save();
+
     } catch (error) {
       this.data.state.lastError =
-        error?.message || "Erro desconhecido ao atualizar o mercado.";
+        error?.message ||
+        "Erro desconhecido ao atualizar o mercado.";
 
       this.data.state.decision =
         `Erro ao atualizar mercado: ${this.data.state.lastError}`;
@@ -752,6 +903,7 @@ export class TradeState {
       await this.save();
     }
 
+    // Agenda a próxima execução somente se continuar ligado.
     if (this.data.robotEnabled) {
       await this.ctx.storage.setAlarm(
         Date.now() + POLL_INTERVAL_MS
@@ -765,7 +917,9 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/api/")) {
-      const id = env.TRADE_STATE.idFromName("trade-main");
+      const id =
+        env.TRADE_STATE.idFromName("trade-main");
+
       const stub = env.TRADE_STATE.get(id);
 
       return stub.fetch(request);
